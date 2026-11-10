@@ -35,6 +35,24 @@ def matches(names: list[str], pattern: str) -> list[str]:
     return [n for n in names if fnmatch.fnmatchcase(n, pattern)]
 
 
+def check_limits(item: dict, text: str) -> list[str]:
+    problems = []
+    name = item["file"]
+    lines = len(text.splitlines())
+    if "max_lines" in item and lines > item["max_lines"]:
+        problems.append(f"{name}: {lines} строк, максимум {item['max_lines']}")
+    size = len(text.encode("utf-8"))
+    if "max_bytes" in item and size > item["max_bytes"]:
+        problems.append(f"{name}: {size} байт, максимум {item['max_bytes']}")
+    if "max_cyrillic" in item:
+        letters = re.findall(r"[^\W\d_]", text)
+        cyr = sum(1 for ch in letters if "Ѐ" <= ch <= "ӿ")
+        share = cyr / len(letters) if letters else 0.0
+        if share > item["max_cyrillic"]:
+            problems.append(f"{name}: кириллица {share:.0%} букв — не на английском")
+    return problems
+
+
 def check_rule(root: Path, names: list[str], rule: dict) -> Result:
     res = Result(rule["id"], rule["title"], rule.get("severity", "error"), "ok")
 
@@ -59,6 +77,11 @@ def check_rule(root: Path, names: list[str], rule: dict) -> Result:
             text = path.read_text(encoding="utf-8", errors="replace")
             if re.search(item["pattern"], text, re.MULTILINE):
                 res.problems.append(f"{item['file']}: {item.get('message', item['pattern'])}")
+
+    for item in rule.get("file_limits", []):
+        path = root / item["file"]
+        if path.is_file():
+            res.problems += check_limits(item, path.read_text(encoding="utf-8", errors="replace"))
 
     if res.problems:
         res.status = "fail"
