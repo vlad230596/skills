@@ -13,6 +13,8 @@
 #   forbid_text    — [{ file, pattern, message }]: регулярка не должна встречаться в файле
 #   file_limits    — [{ file, max_lines, max_bytes, max_cyrillic }]: размер файла и доля кириллицы среди букв (0..1)
 #   vcs_ignored    — эти пути, если существуют, должны быть исключены из git/SVN
+#   line_endings   — true: переносы строк настроены (SVN: svn_auto_props на корне и svn:eol-style на файлах;
+#                    Git: `* text=auto` в .gitattributes). eol_skip — папки, которые не проверяются
 #   fix            — как привести проект к правилу (инструкция для агента)
 #
 # Glob'ы проверяются только в корне проекта.
@@ -149,4 +151,60 @@ fix = """
 git: создать .scratch/.gitignore со строкой `*`.
 SVN: дописать .scratch в svn:ignore корня. `svn propset` заменяет значение целиком — сначала прочитать текущее
 (`svn propget svn:ignore .`). Это правка корня рабочей копии: сказать пользователю, что её надо закоммитить.
+"""
+
+[[rule]]
+id = "line-endings"
+since = "2026-12-30"
+severity = "error"
+title = "Переносы строк настроены в проекте (svn:auto-props / .gitattributes)"
+why = """
+Без настройки один инструмент переписывает файл с CRLF на LF, и diff, blame и слияние видят изменёнными все строки.
+Настройка должна жить в проекте, а не на машине: SVN — svn:eol-style на файлах и svn:auto-props на корне (новые файлы
+получают свойство сами, SVN 1.8+), Git — .gitattributes. native: в репозитории LF, на диске — как принято в системе.
+Маски svn_auto_props — общие для всех проектов; своих форматов в проекте может быть больше.
+Файлы Unity (.meta, .unity, .prefab, .asset) сюда не входят: Unity всегда пишет их с LF.
+"""
+line_endings = true
+eol_skip = ["vendor", "third_party", "node_modules"]
+svn_auto_props = """
+*.bat = svn:eol-style=CRLF
+*.c = svn:eol-style=native
+*.cmake = svn:eol-style=native
+*.cmd = svn:eol-style=CRLF
+*.cpp = svn:eol-style=native
+*.cs = svn:eol-style=native
+*.csproj = svn:eol-style=native
+*.css = svn:eol-style=native
+*.h = svn:eol-style=native
+*.hpp = svn:eol-style=native
+*.html = svn:eol-style=native
+*.js = svn:eol-style=native
+*.json = svn:eol-style=native
+*.manifest = svn:eol-style=native
+*.md = svn:eol-style=native
+*.props = svn:eol-style=native
+*.ps1 = svn:eol-style=native
+*.py = svn:eol-style=native
+*.service = svn:eol-style=LF
+*.sh = svn:eol-style=LF
+*.targets = svn:eol-style=native
+*.template = svn:eol-style=native
+*.toml = svn:eol-style=native
+*.ts = svn:eol-style=native
+*.yaml = svn:eol-style=native
+*.yml = svn:eol-style=native
+CMakeLists.txt = svn:eol-style=native
+uv.lock = svn:eol-style=native
+"""
+fix = """
+SVN: `python scripts/svn_eol.py <project>` показывает план, с `--apply` — выполняет: дописывает маски в svn:auto-props
+корня (свои маски проекта сохраняет), ставит svn:eol-style на файлы под версионированием и выравнивает файлы со
+смешанными переносами. Рабочая копия должна быть без незакоммиченных правок, лучше после `svn update`.
+Отдельный коммит: файлы, лежавшие с CRLF, один раз сменятся целиком (`svn blame -x --ignore-eol-style` это обходит).
+Новый SVN-проект: выполнить до первого `svn add`, тогда свойства поставятся сами.
+Если `svn add` остановился: «inconsistent newlines» — выровнять переносы в файле; «binary mime type» — файл в UTF-16,
+пересохранить в UTF-8 или добавить через `svn add --no-auto-props`. Файлы после него не добавились — повторить.
+Git: `.gitattributes` со строками `* text=auto`, `*.sh text eol=lf`, `*.bat text eol=crlf`, `*.cmd text eol=crlf`;
+в существующем репозитории затем `git add --renormalize .` отдельным коммитом. Новый — создать до первого `git add`.
 """

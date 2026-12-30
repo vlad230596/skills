@@ -12,6 +12,7 @@ description: Единые правила структуры проектов (uv
 |---|---|
 | [rules.toml](rules.toml) | **единственный источник правды**: правила, зачем, как проверить, как исправить |
 | [scripts/check.py](scripts/check.py) | детерминированная проверка по rules.toml, только stdlib |
+| [scripts/svn_eol.py](scripts/svn_eol.py) | настройка переносов строк в SVN-проекте по правилу `line-endings` (план; с `--apply` — выполнить) |
 | [global/agent-files.md](global/agent-files.md) | куда агенту класть файлы; грузится в каждую сессию через `~/.claude/CLAUDE.md` |
 | [hooks/guard_writes.py](hooks/guard_writes.py) | PreToolUse-хук: предупреждает о новых файлах не на своём месте |
 
@@ -79,6 +80,7 @@ python <skill>/scripts/check.py --json <project>     # для разбора
 ## Новый проект
 
 Создавай его сразу по правилам: пройди по rules.toml и заложи всё, что `require`.
+Переносы строк (`line-endings`) настрой до первого `svn add` / `git add`: тогда файлы сразу получат нужные свойства.
 
 ## Изменить правила
 
@@ -86,7 +88,7 @@ python <skill>/scripts/check.py --json <project>     # для разбора
 
 1. Добавь или поправь `[[rule]]` в rules.toml: `id`, `since` (сегодняшняя дата), `severity`, `title`, `why`,
    проверка (`applies_if_any` / `require` / `forbid` / `allow` / `forbid_text` / `file_limits` /
-   `vcs_ignored`) и `fix`.
+   `vcs_ignored` / `line_endings`) и `fix`.
 2. Если проверку нельзя выразить этими полями — опиши её в `why`/`fix` словами и предложи расширить check.py.
 3. Прогони `check.py` на паре проектов — правило должно ловить то, что задумано, и не ловить лишнее.
 4. Напомни пользователю закоммитить репозиторий скиллов, иначе другие станции правило не увидят.

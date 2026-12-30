@@ -19,6 +19,7 @@ import stat
 import subprocess
 import sys
 import tomllib
+import xml.etree.ElementTree as ET
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
 
@@ -69,6 +70,87 @@ def vcs_ignores(root: Path, name: str) -> bool:
     return True
 
 
+def vcs_of(root: Path) -> str | None:
+    for p in (root, *root.parents):
+        if (p / ".git").exists():
+            return "git"
+        if (p / ".svn").exists():
+            return "svn"
+    return None
+
+
+def parse_auto_props(text: str) -> dict[str, str]:
+    """{маска: свойства} из svn:auto-props."""
+    pairs = (line.split("=", 1) for line in text.splitlines() if "=" in line and not line.lstrip().startswith("#"))
+    return {pattern.strip(): props.strip() for pattern, props in pairs}
+
+
+def eol_style_for(name: str, masks: dict[str, str]) -> str | None:
+    """svn:eol-style, который файл получил бы по маскам."""
+    for pattern, props in masks.items():
+        if fnmatch.fnmatchcase(name.lower(), pattern.lower()):
+            for prop in props.split(";"):
+                if prop.strip().startswith("svn:eol-style="):
+                    return prop.split("=", 1)[1].strip()
+    return None
+
+
+def svn_output(root: Path, *args: str) -> bytes:
+    return subprocess.run(["svn", *args], cwd=root, capture_output=True).stdout
+
+
+def svn_auto_props(root: Path) -> dict[str, str]:
+    """Маски auto-props, действующие в корне проекта, вместе с унаследованными."""
+    out = svn_output(root, "propget", "svn:auto-props", "--show-inherited-props", "--xml", ".")
+    props = ET.fromstring(out).iter("property") if out.strip() else []
+    return {k: v for p in props for k, v in parse_auto_props(p.text or "").items()}
+
+
+def svn_files(root: Path, skip: list[str]) -> dict[str, str]:
+    """{файл под версионированием: статус}, без externals, папок из skip и двоичных файлов."""
+    files = {}
+    for entry in ET.fromstring(svn_output(root, "status", "-v", "--ignore-externals", "--xml", ".")).iter("entry"):
+        state = entry.find("wc-status").get("item")
+        path = Path(entry.get("path"))
+        if state in ("unversioned", "ignored", "external", "deleted", "missing", "none") or set(path.parts) & set(skip):
+            continue
+        if (root / path).is_file():
+            files[path.as_posix()] = state
+    return files
+
+
+def svn_without_eol(root: Path, masks: dict[str, str], skip: list[str]) -> dict[str, str]:
+    """{файл: нужный eol-style} для файлов под маски, у которых svn:eol-style не задан."""
+    out = svn_output(root, "propget", "-R", "--xml", "svn:eol-style", ".")
+    # propget -R пишет в XML абсолютные пути, status — относительные
+    done = {Path(t.get("path")) for t in ET.fromstring(out).iter("target")} if out.strip() else set()
+    missing = {}
+    for name in svn_files(root, skip):
+        style = eol_style_for(name.rsplit("/", 1)[-1], masks)
+        if style and not {Path(name), root / name} & done and b"\0" not in (root / name).read_bytes():
+            missing[name] = style
+    return missing
+
+
+def check_line_endings(root: Path, rule: dict) -> list[str]:
+    vcs = vcs_of(root)
+    if vcs == "git":
+        out = subprocess.run(["git", "check-attr", "text", "--", "probe.txt"], cwd=root, capture_output=True, text=True)
+        return [] if out.stdout.strip().endswith((": auto", ": set")) else ["нет `* text=auto` в .gitattributes"]
+    if vcs == "svn":
+        problems = []
+        want = parse_auto_props(rule["svn_auto_props"])
+        have = svn_auto_props(root)
+        lacking = [m for m in want if m not in have]
+        if lacking:
+            problems.append(f"svn:auto-props корня: нет масок {len(lacking)} из {len(want)}")
+        missing = svn_without_eol(root, want, rule.get("eol_skip", []))
+        if missing:
+            problems.append(f"без svn:eol-style файлов: {len(missing)} (например, {', '.join(list(missing)[:3])})")
+        return problems
+    return []
+
+
 def check_rule(root: Path, names: list[str], rule: dict) -> Result:
     res = Result(rule["id"], rule["title"], rule.get("severity", "error"), "ok")
 
@@ -102,6 +184,11 @@ def check_rule(root: Path, names: list[str], rule: dict) -> Result:
     for name in rule.get("vcs_ignored", []):
         if (root / name).exists() and not vcs_ignores(root, name):
             res.problems.append(f"{name} не исключена из git/SVN")
+
+    if rule.get("line_endings"):
+        if vcs_of(root) is None:
+            res.status = "n/a"
+        res.problems += check_line_endings(root, rule)
 
     if res.problems:
         res.status = "fail"
