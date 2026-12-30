@@ -12,6 +12,7 @@
 #   allow          — исключения для forbid
 #   forbid_text    — [{ file, pattern, message }]: регулярка не должна встречаться в файле
 #   file_limits    — [{ file, max_lines, max_bytes, max_cyrillic }]: размер файла и доля кириллицы среди букв (0..1)
+#   vcs_ignored    — эти пути, если существуют, должны быть исключены из git/SVN
 #   fix            — как привести проект к правилу (инструкция для агента)
 #
 # Glob'ы проверяются только в корне проекта.
@@ -117,4 +118,35 @@ allow = ["README.md", "AGENTS.md", "CLAUDE.md", "CLAUDE.local.md", "CHANGELOG.md
 fix = """
 Перенести документы из корня в docs/ (в SVN: `svn move`) и поправить относительные ссылки на них
 в README.md, AGENTS.md и самих документах. Папку doc/ или documentation/ переименовать в docs/.
+"""
+
+[[rule]]
+id = "no-junk"
+since = "2026-12-30"
+severity = "warn"
+title = "В корне проекта нет временных файлов и копий"
+why = """
+Агенты оставляют временные файлы и бэкапы где попало. Куда их класть — global/agent-files.md.
+Список forbid используется и в `check.py --workspace` — для папки с проектами и корня диска.
+"""
+forbid = ["*.bak", "*.orig", "*.old", "*.tmp", "tmp", "tmp[_-]*", "temp", "temp[_-]*", "*[_-]backup*", "backup*", "scratch*"]
+fix = """
+Показать пользователю список с датами и размерами и спросить, что делать; без согласия ничего не удалять.
+1. Может пригодиться — в .scratch/ (исключить из git/SVN), с комментарием в начале файла, зачем он нужен.
+2. Нужно постоянно — в tools/, под версионирование.
+3. Остальное — удалить. Файлы под версионированием — через `svn delete` / `git rm`.
+"""
+
+[[rule]]
+id = "scratch-ignored"
+since = "2026-12-30"
+severity = "error"
+title = ".scratch/ исключена из git/SVN"
+why = "В .scratch/ лежат черновики агентов; в репозиторий они попадать не должны."
+applies_if_any = [".scratch"]
+vcs_ignored = [".scratch"]
+fix = """
+git: создать .scratch/.gitignore со строкой `*`.
+SVN: дописать .scratch в svn:ignore корня. `svn propset` заменяет значение целиком — сначала прочитать текущее
+(`svn propget svn:ignore .`). Это правка корня рабочей копии: сказать пользователю, что её надо закоммитить.
 """
